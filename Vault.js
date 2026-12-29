@@ -35,9 +35,23 @@ function baseName(path) {
   return parts[parts.length - 1] || ""
 }
 
+// Notes are Markdown files, plus plain .txt ones: Nextcloud Notes keeps both
+// in the same folders and renders both as Markdown, so the panel does too.
+var NOTE_EXTENSIONS = [".md", ".txt"]
+
+function noteExtension(path) {
+  var p = String(path || "").toLowerCase()
+  for (var i = 0; i < NOTE_EXTENSIONS.length; i++) {
+    var ext = NOTE_EXTENSIONS[i]
+    if (p.slice(-ext.length) === ext) return ext
+  }
+  return ""
+}
+
 function noteTitle(path) {
   var name = baseName(path)
-  var title = name.slice(-3).toLowerCase() === ".md" ? name.slice(0, -3) : name
+  var ext = noteExtension(name)
+  var title = ext !== "" ? name.slice(0, -ext.length) : name
   return title.slice(0, 512)
 }
 
@@ -59,7 +73,7 @@ function safeNotePath(path, vaultPath) {
   var root = String(vaultPath || "").replace(/\/+$/, "")
   if (!p || !root || /[\x00-\x1f\x7f]/.test(p)) return false
   if (p.slice(0, root.length + 1) !== root + "/") return false
-  if (p.slice(-3).toLowerCase() !== ".md") return false
+  if (noteExtension(p) === "") return false
   return p.length <= 4096
 }
 
@@ -457,7 +471,9 @@ function resolveNote(name, notes) {
 // `Pessoal/Ideias` creates the folder, but the components are cleaned of the
 // characters that make a file awkward to open from a shell.
 function newNotePath(vaultPath, name) {
-  var raw = String(name || "").trim().replace(/\.md$/i, "")
+  // A name ending in .txt keeps it; anything else becomes Markdown.
+  var ext = /\.txt$/i.test(String(name || "").trim()) ? ".txt" : ".md"
+  var raw = String(name || "").trim().replace(/\.(md|txt)$/i, "")
   var parts = []
   var chunks = raw.split("/")
   for (var i = 0; i < chunks.length; i++) {
@@ -467,7 +483,7 @@ function newNotePath(vaultPath, name) {
     if (part !== "" && part !== "." && part !== "..") parts.push(part)
   }
   if (parts.length === 0) return ""
-  return String(vaultPath || "").trim().replace(/\/+$/, "") + "/" + parts.join("/") + ".md"
+  return String(vaultPath || "").trim().replace(/\/+$/, "") + "/" + parts.join("/") + ext
 }
 
 function noteTemplate(title) {
@@ -486,4 +502,164 @@ function dailyTemplate(date) {
     + "### Quick Notes\n\n"
     + "### Day Highlight\n\n"
     + "### Incomplete tasks\n\n"
+}
+
+// ---------------------------------------------------------------- folders
+
+// Case-insensitive, so `AI` and `audio` sort together the way a file manager
+// shows them. Plain comparison rather than localeCompare options, which the
+// QML engine and node do not implement alike.
+function compareNames(a, b) {
+  var x = String(a || "").toLowerCase()
+  var y = String(b || "").toLowerCase()
+  if (x < y) return -1
+  if (x > y) return 1
+  return 0
+}
+
+// The listing as a folder tree. `count` is every note under a folder,
+// subfolders included. Folders with no notes do not appear, since the
+// listing only walks files.
+function buildTree(notes) {
+  var root = { name: "", key: "", folders: {}, notes: [], count: 0 }
+  var list = notes || []
+  for (var i = 0; i < list.length; i++) {
+    var note = list[i]
+    if (!note) continue
+    var node = root
+    root.count++
+    var parts = note.folder ? String(note.folder).split("/") : []
+    var key = ""
+    for (var j = 0; j < parts.length; j++) {
+      if (parts[j] === "") continue
+      key = key === "" ? parts[j] : key + "/" + parts[j]
+      if (!node.folders[parts[j]])
+        node.folders[parts[j]] = { name: parts[j], key: key, folders: {}, notes: [], count: 0 }
+      node = node.folders[parts[j]]
+      node.count++
+    }
+    node.notes.push(note)
+  }
+  return root
+}
+
+// The rows the list shows: folders first, then notes, each by name, with the
+// children of expanded folders (`expanded` maps a folder key to true) under
+// them one level deeper.
+function treeRows(notes, expanded) {
+  var open = expanded || {}
+  var rows = []
+  function walk(node, depth) {
+    var names = Object.keys(node.folders).sort(compareNames)
+    for (var i = 0; i < names.length; i++) {
+      var child = node.folders[names[i]]
+      var isOpen = open[child.key] === true
+      rows.push({ kind: "folder", key: child.key, name: child.name,
+        depth: depth, count: child.count, expanded: isOpen })
+      if (isOpen) walk(child, depth + 1)
+    }
+    var notesHere = node.notes.slice().sort(function(a, b) {
+      return compareNames(a.title, b.title) || compareNames(a.path, b.path)
+    })
+    for (var j = 0; j < notesHere.length; j++) {
+      var n = notesHere[j]
+      rows.push({ kind: "note", path: n.path, title: n.title, folder: n.folder,
+        mtime: n.mtime, depth: depth })
+    }
+  }
+  walk(buildTree(notes), 0)
+  return rows
+}
+
+// `a/b/c` -> `a/b`; a top-level folder has no parent, so "".
+function parentFolder(key) {
+  var k = String(key || "")
+  var cut = k.lastIndexOf("/")
+  return cut === -1 ? "" : k.slice(0, cut)
+}
+
+// Every folder that has to be open for a note in `folder` to show:
+// `a/b` -> ["a", "a/b"].
+function ancestorFolders(folder) {
+  var parts = String(folder || "").split("/")
+  var keys = []
+  var key = ""
+  for (var i = 0; i < parts.length; i++) {
+    if (parts[i] === "") continue
+    key = key === "" ? parts[i] : key + "/" + parts[i]
+    keys.push(key)
+  }
+  return keys
+}
+
+// ------------------------------------------------------------------- tabs
+
+// Notes opened in the panel stay as tabs above the reader. A tab is
+// { path, used }: `used` is when it was last shown, so that past `max` tabs
+// the one left unused longest closes first. New tabs go at the end.
+var MAX_TABS = 10
+
+function tabIndex(tabs, path) {
+  var list = tabs || []
+  for (var i = 0; i < list.length; i++)
+    if (list[i] && list[i].path === path) return i
+  return -1
+}
+
+function addTab(tabs, path, now, max) {
+  var list = (tabs || []).slice()
+  if (!path) return list
+  var limit = Number(max) > 0 ? Number(max) : MAX_TABS
+  var at = tabIndex(list, path)
+  if (at >= 0) list[at] = { path: path, used: now }
+  else list.push({ path: path, used: now })
+  while (list.length > limit) {
+    var oldest = -1
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].path === path) continue
+      if (oldest < 0 || list[i].used < list[oldest].used) oldest = i
+    }
+    if (oldest < 0) break
+    list.splice(oldest, 1)
+  }
+  return list
+}
+
+function removeTab(tabs, path) {
+  return (tabs || []).filter(function(t) { return t && t.path !== path })
+}
+
+// Drops tabs whose note is gone: deleted, renamed or moved outside Vault.
+// `paths` maps every listed note path to true.
+function pruneTabs(tabs, paths) {
+  return (tabs || []).filter(function(t) { return t && paths[t.path] === true })
+}
+
+// The tab `delta` steps from `path`, wrapping at the ends.
+function neighborTab(tabs, path, delta) {
+  var list = tabs || []
+  if (!list.length) return ""
+  var at = tabIndex(list, path)
+  if (at < 0) return list[0].path
+  var next = (at + (delta < 0 ? -1 : 1) + list.length) % list.length
+  return list[next].path
+}
+
+// What to show when the tab for `path` closes: the tab to its right, or the
+// one to its left when it was last. Empty when it was the only one.
+function tabAfterClose(tabs, path) {
+  var list = tabs || []
+  var at = tabIndex(list, path)
+  if (at < 0) return ""
+  var next = list[at + 1] || list[at - 1]
+  return next ? next.path : ""
+}
+
+// The tab shown most recently, for reopening the panel where it was left.
+function lastUsedTab(tabs) {
+  var list = tabs || []
+  var best = null
+  for (var i = 0; i < list.length; i++)
+    if (list[i] && (!best || list[i].used > best.used)) best = list[i]
+  return best ? best.path : ""
 }
