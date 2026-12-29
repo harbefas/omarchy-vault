@@ -519,6 +519,101 @@ Item {
     }
   }
 
+  // --------------------------------------------------------- delete notes
+
+  // Deleting moves the note to the desktop trash (`gio trash`), never past it,
+  // so a stray Shift+D can be undone from the file manager. There is no
+  // permanent-delete fallback: if the trash is unavailable, the note stays.
+  property string deletePath: ""
+  property string pendingDelete: ""
+  property string pathAfterDeleteTarget: ""
+  property string deleteReturnRegion: ""
+  readonly property bool confirmingDelete: deletePath !== ""
+
+  // The highlighted note when the list has focus, otherwise the open one.
+  function deleteCandidate() {
+    if (focusRegion === "list" && listIndex >= 0 && listIndex < notes.length)
+      return notes[listIndex].path
+    return currentPath
+  }
+
+  // The button passes the open note; Shift+D leaves it to deleteCandidate().
+  function startDelete(path) {
+    if (!vaultConfigured || editing || creating || deleteProcess.running) return
+    path = path || deleteCandidate()
+    if (!path || !Vault.safeNotePath(path, service ? service.resolvedVault : "")) return
+    deletePath = path
+    // The list and the search field answer Esc and Enter themselves, so the
+    // prompt takes the keyboard until it is answered.
+    deleteReturnRegion = focusRegion
+    searchField.focus = false
+    editor.focus = false
+    noteList.focus = false
+    keyScope.forceActiveFocus()
+  }
+
+  function restoreFocusAfterDelete() {
+    var region = deleteReturnRegion
+    deleteReturnRegion = ""
+    if (region === "search") focusSearch()
+    else if (region === "reader") focusReader()
+    else focusList()
+  }
+
+  function cancelDelete() {
+    deletePath = ""
+    restoreFocusAfterDelete()
+  }
+
+  function confirmDelete() {
+    var path = deletePath
+    deletePath = ""
+    deleteReturnRegion = ""
+    if (!path || deleteProcess.running) return
+    if (!Vault.safeNotePath(path, service ? service.resolvedVault : "")) return
+    pendingDelete = path
+    pathAfterDeleteTarget = Vault.pathAfterDelete(notes, path)
+    // A pending autosave must not write the note back after it is gone.
+    if (path === currentPath) {
+      autosave.stop()
+      dirty = false
+    }
+    deleteProcess.command = ["gio", "trash", "--", path]
+    deleteProcess.running = true
+  }
+
+  Process {
+    id: deleteProcess
+    running: false
+
+    onExited: function(exitCode) {
+      var path = root.pendingDelete
+      var next = root.pathAfterDeleteTarget
+      root.pendingDelete = ""
+      root.pathAfterDeleteTarget = ""
+      if (exitCode !== 0 || path === "") {
+        root.status = "Could not move the note to the trash."
+        statusTimer.restart()
+        root.focusList()
+        return
+      }
+      if (path === root.currentPath) {
+        noteFile.path = ""
+        root.currentPath = ""
+        root.currentTitle = ""
+        root.draft = ""
+        root.externalChanged = false
+        root.externalText = ""
+        root.clearReader()
+        if (next !== "") root.selectPath(next)
+      }
+      if (root.service) root.service.refresh()
+      root.status = "Moved to the trash: " + Vault.noteTitle(path)
+      statusTimer.restart()
+      root.focusList()
+    }
+  }
+
   function openExternal() {
     if (currentPath === "") return
     if (dirty) saveDraft()
@@ -579,7 +674,21 @@ Item {
         var plain = !ctrl && !shift && !alt
         var text = String(event.text || "").toLowerCase()
 
-        if (event.key === Qt.Key_N && ctrl) {
+        // While a delete waits for an answer, Enter confirms it and Esc
+        // cancels; every other key is held so nothing moves under the prompt.
+        if (root.confirmingDelete) {
+          if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+            root.confirmDelete()
+          else if (event.key === Qt.Key_Escape) root.cancelDelete()
+          event.accepted = true
+          return
+        }
+
+        if (event.key === Qt.Key_D && shift && !ctrl && !alt
+            && !root.textInputFocused()) {
+          root.startDelete()
+          event.accepted = true
+        } else if (event.key === Qt.Key_N && ctrl) {
           root.startCreate()
           event.accepted = true
         } else if (event.key === Qt.Key_D && ctrl) {
@@ -837,14 +946,15 @@ Item {
                 width: parent.width
                 height: Math.max(titleBlock.implicitHeight, openFileButton.implicitHeight,
                   hintButton.implicitHeight, modeButton.implicitHeight,
-                  newButton.implicitHeight, dailyButton.implicitHeight)
+                  newButton.implicitHeight, dailyButton.implicitHeight,
+                  deleteButton.implicitHeight)
                 spacing: Style.space(8)
 
                 Column {
                   id: titleBlock
                   width: parent.width - openFileButton.width - hintButton.width
                     - modeButton.width - newButton.width - dailyButton.width
-                    - parent.spacing * 5
+                    - deleteButton.width - parent.spacing * 6
                   anchors.verticalCenter: parent.verticalCenter
                   spacing: Style.space(1)
 
@@ -899,6 +1009,16 @@ Item {
                   tooltipText: "Open note in the default app · O or Ctrl+O"
                   onClicked: root.openExternal()
                   KeyHint { sequences: ["O", "Ctrl+O"] }
+                }
+
+                Button {
+                  id: deleteButton
+                  text: "Delete"
+                  foreground: root.foreground
+                  enabled: root.currentPath !== "" && !root.editing
+                  tooltipText: "Move the note to the trash · Shift+D"
+                  onClicked: root.startDelete(root.currentPath)
+                  KeyHint { sequences: ["Shift+D"] }
                 }
 
                 Button {
@@ -1024,6 +1144,44 @@ Item {
                 }
               }
 
+              // Asks before a note goes to the trash. Enter or Delete
+              // confirms, Esc or Cancel keeps it.
+              Row {
+                id: deleteRow
+                width: parent.width
+                visible: root.confirmingDelete
+                spacing: Style.space(8)
+
+                Text {
+                  width: parent.width - confirmDeleteButton.width
+                    - cancelDeleteButton.width - parent.spacing * 2
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: "Move \u201c" + Vault.noteTitle(root.deletePath)
+                    + "\u201d to the trash? Enter deletes, Esc cancels."
+                  textFormat: Text.PlainText
+                  wrapMode: Text.Wrap
+                  color: root.foreground
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                }
+
+                Button {
+                  id: cancelDeleteButton
+                  text: "Cancel"
+                  foreground: root.foreground
+                  tooltipText: "Keep the note · Esc"
+                  onClicked: root.cancelDelete()
+                }
+
+                Button {
+                  id: confirmDeleteButton
+                  text: "Delete"
+                  foreground: root.foreground
+                  tooltipText: "Move the note to the trash · Enter"
+                  onClicked: root.confirmDelete()
+                }
+              }
+
               // Keep the reader's Flickable explicit. This makes the content
               // height and keyboard scrolling reliable for very large notes.
               Item {
@@ -1034,6 +1192,7 @@ Item {
                   - (root.largeNote ? oversizedNotice.implicitHeight + parent.spacing : 0)
                   - (root.creating ? newNoteField.implicitHeight + parent.spacing : 0)
                   - (root.externalChanged ? conflictRow.implicitHeight + parent.spacing : 0)
+                  - (root.confirmingDelete ? deleteRow.implicitHeight + parent.spacing : 0)
                   - parent.spacing * 3
 
                 Flickable {

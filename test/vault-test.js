@@ -13,7 +13,8 @@ const V = {};
 new Function("exports", source + ";" +
   "Object.assign(exports, { safeNotePath, parseListing, parseSearch, noteTitle," +
   " relativePath, filterNotes, noteMatchesQuery, queryTokens, mergeSearch," +
-  " dailyNotePath, newNotePath, splitFrontmatter, relativeTime, wordCount });")(V);
+  " dailyNotePath, newNotePath, splitFrontmatter, relativeTime, wordCount," +
+  " pathAfterDelete });")(V);
 
 let failures = 0;
 
@@ -99,6 +100,21 @@ check("no match is empty", V.filterNotes(notes, "zzz", 10).length, 0);
 
 check("the daily note is dated and foldered",
   V.dailyNotePath(new Date(2026, 7, 31)).endsWith("31-08-2026.md"), true);
+
+// ---- pathAfterDelete: where the panel lands once a note goes to the trash
+
+const LIST = [{ path: "/v/a.md" }, { path: "/v/b.md" }, { path: "/v/c.md" }];
+check("deleting a note moves to the one below it",
+  V.pathAfterDelete(LIST, "/v/a.md"), "/v/b.md");
+check("deleting a middle note moves to the one below it",
+  V.pathAfterDelete(LIST, "/v/b.md"), "/v/c.md");
+check("deleting the last note moves to the one above it",
+  V.pathAfterDelete(LIST, "/v/c.md"), "/v/b.md");
+check("deleting the only note leaves nothing selected",
+  V.pathAfterDelete([{ path: "/v/a.md" }], "/v/a.md"), "");
+check("an empty list leaves nothing selected", V.pathAfterDelete([], "/v/a.md"), "");
+check("a note missing from the list falls back to the first one",
+  V.pathAfterDelete(LIST, "/v/gone.md"), "/v/a.md");
 
 if (failures > 0) {
   console.error(`\n${failures} failing`);

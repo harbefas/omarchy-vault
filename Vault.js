@@ -487,3 +487,16 @@ function dailyTemplate(date) {
     + "### Day Highlight\n\n"
     + "### Incomplete tasks\n\n"
 }
+
+// The note to show after `path` is deleted: the one below it in the list, or
+// the one above when it was the last. Empty when nothing else is left.
+function pathAfterDelete(notes, path) {
+  var list = notes || []
+  var index = -1
+  for (var i = 0; i < list.length; i++) {
+    if (list[i] && list[i].path === path) { index = i; break }
+  }
+  if (index < 0) return list.length > 0 && list[0] ? String(list[0].path || "") : ""
+  var next = list[index + 1] || list[index - 1]
+  return next ? String(next.path || "") : ""
+}
