@@ -54,6 +54,11 @@ omarchy restart shell
   vault's section template when it does not exist yet.
 - While editing, `Ctrl+B`, `Ctrl+I`, `Ctrl+K`, and `Ctrl+L` insert bold,
   italic, a Markdown link, and a `[[wikilink]]`.
+- Press `Shift+D` (or the `Delete` button) to move a note to the trash: the
+  highlighted one in the list, otherwise the open one. The panel asks first;
+  `Enter` confirms and `Esc` cancels. Notes go to the desktop trash through
+  `gio trash`, so they can be restored from the file manager. If the trash is
+  not available, the note is left in place.
 - Press `q` or `Esc` to leave the current surface.
 
 If the open note changes on disk while an edit is unsaved, autosave stops and
