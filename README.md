@@ -54,10 +54,33 @@ omarchy restart shell
   vault's section template when it does not exist yet.
 - While editing, `Ctrl+B`, `Ctrl+I`, `Ctrl+K`, and `Ctrl+L` insert bold,
   italic, a Markdown link, and a `[[wikilink]]`.
+- Press `r` (or the `Rename` button) to rename a note: the highlighted one
+  in the list, otherwise the open one. The prompt starts with its folder and
+  name (`Receitas/Bolo`); change the name, or the folder part to move it
+  (missing folders are created). `Enter` renames and `Esc` cancels. The note
+  keeps its extension unless you type another, an existing note is never
+  overwritten, and its tab follows it. `[[wikilinks]]` in other notes that
+  point at the old name are not updated.
+- Press `f` (or use the **Recent** / **Folders** switch above the list) to
+  browse the vault as a folder tree instead of the recent list. `j`/`k` move,
+  `Enter` or `→` opens a folder, `←` closes it or jumps to its parent, and
+  each folder shows how many notes it holds. `n` on a folder (or on a note
+  inside one) starts the new note's name in that folder. Searching lists
+  matching notes flat, as in the recent view. The view and the open folders
+  are remembered in `~/.local/state/omarchy/harbefas.vault.json`.
+- Notes you open stay as tabs above the reader. Click a tab to switch, its
+  `✕` (or a middle click) to close it; `[` and `]` step to the previous and
+  next tab, and `w` or `Ctrl+W` closes the current one. Up to 10 tabs are
+  kept; opening an eleventh closes the one left unused longest. Tabs whose
+  note is deleted or moved away disappear, and the open tabs come back
+  after a restart (kept per vault in the same state file).
 - Press `q` or `Esc` to leave the current surface.
 
 If the open note changes on disk while an edit is unsaved, autosave stops and
 the panel offers `Reload` or `Keep mine` instead of picking a side.
+
+Notes can be `.md` or `.txt` files (Nextcloud Notes keeps both); both are
+rendered as Markdown. A new note is `.md` unless its name ends in `.txt`.
 
 Markdown content is rendered in the reader. Edits are written directly to the
 selected file only after the explicit save action.
