@@ -343,6 +343,12 @@ Item {
     saveState()
   }
 
+  function renameTab(oldPath, newPath) {
+    if (Vault.tabIndex(tabs, oldPath) < 0) return
+    tabs = Vault.renameTab(tabs, oldPath, newPath)
+    saveState()
+  }
+
   // Only against a real listing: an empty index is a vault still loading or
   // one that could not be read, and must not wipe every tab.
   function pruneTabs() {

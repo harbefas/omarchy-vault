@@ -470,9 +470,12 @@ function resolveNote(name, notes) {
 // A typed name becomes a path inside the vault. Slashes are kept so
 // `Pessoal/Ideias` creates the folder, but the components are cleaned of the
 // characters that make a file awkward to open from a shell.
-function newNotePath(vaultPath, name) {
-  // A name ending in .txt keeps it; anything else becomes Markdown.
-  var ext = /\.txt$/i.test(String(name || "").trim()) ? ".txt" : ".md"
+// `defaultExt` is what a name with no extension gets: ".md" for a new note,
+// the old extension when renaming.
+function newNotePath(vaultPath, name, defaultExt) {
+  var typed = String(name || "").trim()
+  var ext = /\.txt$/i.test(typed) ? ".txt"
+    : (/\.md$/i.test(typed) ? ".md" : (defaultExt === ".txt" ? ".txt" : ".md"))
   var raw = String(name || "").trim().replace(/\.(md|txt)$/i, "")
   var parts = []
   var chunks = raw.split("/")
@@ -662,4 +665,33 @@ function lastUsedTab(tabs) {
   for (var i = 0; i < list.length; i++)
     if (list[i] && (!best || list[i].used > best.used)) best = list[i]
   return best ? best.path : ""
+}
+
+// ------------------------------------------------------------------ rename
+
+// What the rename prompt starts with: the note's place in the vault without
+// its extension, `Receitas/Bolo` for `<vault>/Receitas/Bolo.md`.
+function renameStartText(path, vaultPath) {
+  var folder = relativePath(path, vaultPath)
+  var title = noteTitle(path)
+  return folder !== "" ? folder + "/" + title : title
+}
+
+// Where a note goes when renamed to `name`. A `/` moves it to that folder.
+// With no extension typed it keeps its own, so a .txt note stays .txt.
+function renamedNotePath(vaultPath, name, oldPath) {
+  return newNotePath(vaultPath, name, noteExtension(oldPath))
+}
+
+// A renamed note keeps its tab, in the same place, under the new path.
+function renameTab(tabs, oldPath, newPath) {
+  var list = tabs || []
+  var result = []
+  for (var i = 0; i < list.length; i++) {
+    var t = list[i]
+    if (!t) continue
+    if (t.path === oldPath) result.push({ path: newPath, used: t.used })
+    else if (t.path !== newPath) result.push(t)
+  }
+  return result
 }

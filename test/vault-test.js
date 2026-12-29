@@ -16,7 +16,7 @@ new Function("exports", source + ";" +
   " dailyNotePath, newNotePath, splitFrontmatter, relativeTime, wordCount," +
   " noteExtension, buildTree, treeRows, parentFolder," +
   " ancestorFolders, addTab, removeTab, pruneTabs, neighborTab, tabAfterClose," +
-  " lastUsedTab });")(V);
+  " lastUsedTab, renameStartText, renamedNotePath, renameTab });")(V);
 
 let failures = 0;
 
@@ -183,6 +183,27 @@ check("closing the last tab shows the one to its left", V.tabAfterClose(tabs, "/
 check("closing the only tab leaves nothing", V.tabAfterClose([{ path: "/v/a.md", used: 1 }], "/v/a.md"), "");
 check("lastUsedTab picks the most recent", V.lastUsedTab(tabs), "/v/d.md");
 check("lastUsedTab of no tabs is empty", V.lastUsedTab([]), "");
+
+// ---- rename
+
+check("the rename prompt starts with folder and name",
+  V.renameStartText("/v/Receitas/Bolo.md", "/v"), "Receitas/Bolo");
+check("a root note starts with just its name", V.renameStartText("/v/Inbox.txt", "/v"), "Inbox");
+check("renaming keeps .md", V.renamedNotePath("/v", "Receitas/Torta", "/v/Receitas/Bolo.md"),
+  "/v/Receitas/Torta.md");
+check("renaming keeps .txt", V.renamedNotePath("/v", "Lista nova", "/v/Lista.txt"), "/v/Lista nova.txt");
+check("a typed .md changes a .txt note", V.renamedNotePath("/v", "Lista.md", "/v/Lista.txt"), "/v/Lista.md");
+check("a typed .txt changes a .md note", V.renamedNotePath("/v", "Plan.txt", "/v/Plan.md"), "/v/Plan.txt");
+check("a new folder in the name moves the note",
+  V.renamedNotePath("/v", "Work/2027/Plan", "/v/Plan.md"), "/v/Work/2027/Plan.md");
+check("an empty name gives no path", V.renamedNotePath("/v", "  ", "/v/Plan.md"), "");
+check("../ cannot leave the vault", V.renamedNotePath("/v", "../../etc/x", "/v/a.md"), "/v/etc/x.md");
+check("newNotePath still defaults to .md", V.newNotePath("/v", "Ideas"), "/v/Ideas.md");
+
+const RT = [{ path: "/v/a.md", used: 1 }, { path: "/v/b.md", used: 2 }];
+check("a renamed note keeps its tab and place",
+  V.renameTab(RT, "/v/a.md", "/v/z.md"), [{ path: "/v/z.md", used: 1 }, { path: "/v/b.md", used: 2 }]);
+check("a note not in the tabs leaves them alone", V.renameTab(RT, "/v/x.md", "/v/y.md"), RT);
 
 if (failures > 0) {
   console.error(`\n${failures} failing`);
