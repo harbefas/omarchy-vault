@@ -61,6 +61,12 @@ omarchy restart shell
   inside one) starts the new note's name in that folder. Searching lists
   matching notes flat, as in the recent view. The view and the open folders
   are remembered in `~/.local/state/omarchy/harbefas.vault.json`.
+- Notes you open stay as tabs above the reader. Click a tab to switch, its
+  `✕` (or a middle click) to close it; `[` and `]` step to the previous and
+  next tab, and `w` or `Ctrl+W` closes the current one. Up to 10 tabs are
+  kept; opening an eleventh closes the one left unused longest. Tabs whose
+  note is deleted or moved away disappear, and the open tabs come back
+  after a restart (kept per vault in the same state file).
 - Press `q` or `Esc` to leave the current surface.
 
 If the open note changes on disk while an edit is unsaved, autosave stops and

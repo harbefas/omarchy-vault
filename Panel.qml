@@ -60,6 +60,16 @@ Item {
   readonly property bool showingTree: folderView && !!service
     && String(service.query || "").trim() === ""
   readonly property var rows: (showingTree ? service.treeRows : notes) || []
+
+  // Notes opened here stay as tabs above the reader (see Vault.addTab).
+  readonly property var tabs: (service ? service.tabs : []) || []
+
+  // Where the panel opens: the tab shown last, else the newest note.
+  function initialPath() {
+    var last = Vault.lastUsedTab(tabs)
+    if (last !== "") return last
+    return notes.length > 0 ? notes[0].path : ""
+  }
   readonly property bool vaultConfigured: service && service.vaultConfigured
 
   // Frontmatter is lifted out of the prose and drawn as a header; wikilinks
@@ -94,7 +104,8 @@ Item {
 
     if (typeof payload.path === "string" && payload.path !== "")
       selectPath(payload.path)
-    else if (currentPath === "" && notes.length > 0) selectPath(notes[0].path)
+    else if (currentPath === "" && (notes.length > 0 || tabs.length > 0))
+      selectPath(initialPath())
 
     if (payload.action === "new") startCreate()
     else if (payload.action === "daily") openDaily()
@@ -119,10 +130,13 @@ Item {
   }
 
   onNotesChanged: {
-    if (currentPath === "" && notes.length > 0) selectPath(notes[0].path)
+    if (currentPath === "" && notes.length > 0) selectPath(initialPath())
     ensureListSelection()
   }
-  onCurrentPathChanged: ensureListSelection()
+  onCurrentPathChanged: {
+    ensureListSelection()
+    Qt.callLater(showCurrentTab)
+  }
   onRowsChanged: ensureListSelection()
 
   // The editor takes the draft on entry rather than binding to it: the binding
@@ -144,6 +158,7 @@ Item {
     if (!path || path === currentPath) return
     if (dirty) saveDraft()
     currentPath = path
+    if (service) service.openTab(path)
     currentTitle = Vault.noteTitle(path)
     externalChanged = false
     externalText = ""
@@ -525,6 +540,47 @@ Item {
     return 0
   }
 
+  // ------------------------------------------------------------------ tabs
+
+  function clearCurrentNote() {
+    noteFile.path = ""
+    currentPath = ""
+    currentTitle = ""
+    draft = ""
+    dirty = false
+    editing = false
+    externalChanged = false
+    externalText = ""
+    clearReader()
+  }
+
+  // Closing the open note's tab moves to the tab beside it, or empties the
+  // reader when it was the last one. An unsaved edit is saved first.
+  function closeTab(path) {
+    if (!path || !service) return
+    if (path !== currentPath) {
+      service.closeTab(path)
+      return
+    }
+    var next = Vault.tabAfterClose(tabs, path)
+    if (dirty) saveDraft()
+    service.closeTab(path)
+    if (next !== "") selectPath(next)
+    else clearCurrentNote()
+  }
+
+  function stepTab(delta) {
+    var path = Vault.neighborTab(tabs, currentPath, delta)
+    if (path !== "" && path !== currentPath) selectPath(path)
+  }
+
+  function showCurrentTab() {
+    var at = Vault.tabIndex(tabs, currentPath)
+    if (at >= 0) tabStrip.positionViewAtIndex(at, ListView.Contain)
+  }
+
+  onTabsChanged: Qt.callLater(showCurrentTab)
+
   function toggleEditing() {
     if (currentPath === "") return
     if (editing) saveDraft()
@@ -683,6 +739,18 @@ Item {
           event.accepted = true
         } else if (plain && !root.textInputFocused() && text === "f") {
           root.toggleFolderView()
+          event.accepted = true
+        } else if (event.key === Qt.Key_W && ctrl && !shift && !alt) {
+          root.closeTab(root.currentPath)
+          event.accepted = true
+        } else if (plain && !root.textInputFocused() && text === "w") {
+          root.closeTab(root.currentPath)
+          event.accepted = true
+        } else if (!ctrl && !alt && !root.textInputFocused() && event.text === "[") {
+          root.stepTab(-1)
+          event.accepted = true
+        } else if (!ctrl && !alt && !root.textInputFocused() && event.text === "]") {
+          root.stepTab(1)
           event.accepted = true
         } else if (event.key === Qt.Key_S && ctrl) {
           root.saveDraft()
@@ -976,6 +1044,90 @@ Item {
               anchors.margins: Style.space(12)
               spacing: Style.space(8)
 
+              // Open notes as tabs. Click to switch, the cross or a middle
+              // click to close; [ and ] step through them, W closes one.
+              ListView {
+                id: tabStrip
+                width: parent.width
+                height: root.tabs.length > 0 ? Style.space(30) : 0
+                visible: root.tabs.length > 0
+                orientation: ListView.Horizontal
+                spacing: Style.space(4)
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                model: root.tabs
+
+                delegate: Rectangle {
+                  id: tab
+                  required property var modelData
+                  required property int index
+                  readonly property bool current: modelData.path === root.currentPath
+                  width: Math.min(Style.space(190),
+                    tabLabel.implicitWidth + closeMark.implicitWidth + Style.space(26))
+                  height: tabStrip.height
+                  color: current ? Util.alpha(root.foreground, 0.12)
+                    : (tabMouse.containsMouse ? Util.alpha(root.foreground, 0.06) : "transparent")
+                  border.width: 1
+                  border.color: Util.alpha(root.foreground, current ? 0.35 : 0.14)
+
+                  MouseArea {
+                    id: tabMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: function(mouse) {
+                      if (mouse.button === Qt.MiddleButton) root.closeTab(tab.modelData.path)
+                      else root.selectPath(tab.modelData.path)
+                    }
+                  }
+
+                  Text {
+                    id: tabLabel
+                    anchors.left: parent.left
+                    anchors.leftMargin: Style.space(9)
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.min(implicitWidth,
+                      tab.width - closeMark.implicitWidth - Style.space(26))
+                    text: Vault.noteTitle(tab.modelData.path)
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: tab.current ? root.foreground : root.secondary
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.bodySmall
+                    font.bold: tab.current
+                  }
+
+                  Text {
+                    id: closeMark
+                    anchors.right: parent.right
+                    anchors.rightMargin: Style.space(8)
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: "\u2715"
+                    textFormat: Text.PlainText
+                    color: closeMouse.containsMouse ? root.foreground : root.secondary
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+
+                    MouseArea {
+                      id: closeMouse
+                      anchors.fill: parent
+                      anchors.margins: -Style.space(5)
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: root.closeTab(tab.modelData.path)
+                    }
+                  }
+
+                  KeyHint {
+                    sequences: ["W"]
+                    navHint: "[/]"
+                    active: root.shortcutHintsActive && tab.current
+                    showWash: false
+                  }
+                }
+              }
+
               Row {
                 id: noteHeader
                 width: parent.width
@@ -1179,6 +1331,7 @@ Item {
                 id: contentArea
                 width: parent.width
                 height: parent.height - noteHeader.height - Style.space(1)
+                  - (root.tabs.length > 0 ? tabStrip.height + parent.spacing : 0)
                   - (root.noteTags.length > 0 ? tagRow.implicitHeight + parent.spacing : 0)
                   - (root.largeNote ? oversizedNotice.implicitHeight + parent.spacing : 0)
                   - (root.creating ? newNoteField.implicitHeight + parent.spacing : 0)

@@ -15,7 +15,8 @@ new Function("exports", source + ";" +
   " relativePath, filterNotes, noteMatchesQuery, queryTokens, mergeSearch," +
   " dailyNotePath, newNotePath, splitFrontmatter, relativeTime, wordCount," +
   " noteExtension, buildTree, treeRows, parentFolder," +
-  " ancestorFolders });")(V);
+  " ancestorFolders, addTab, removeTab, pruneTabs, neighborTab, tabAfterClose," +
+  " lastUsedTab });")(V);
 
 let failures = 0;
 
@@ -153,6 +154,35 @@ check("parentFolder of a nested folder", V.parentFolder("a/b/c"), "a/b");
 check("parentFolder of a top-level folder", V.parentFolder("a"), "");
 check("ancestorFolders opens every level", V.ancestorFolders("a/b/c"), ["a", "a/b", "a/b/c"]);
 check("ancestorFolders of the root is empty", V.ancestorFolders(""), []);
+
+// ---- tabs
+
+const paths = t => t.map(x => x.path);
+let tabs = [];
+tabs = V.addTab(tabs, "/v/a.md", 1, 3);
+tabs = V.addTab(tabs, "/v/b.md", 2, 3);
+check("new tabs go at the end", paths(tabs), ["/v/a.md", "/v/b.md"]);
+tabs = V.addTab(tabs, "/v/a.md", 3, 3);
+check("reopening a tab keeps its place", paths(tabs), ["/v/a.md", "/v/b.md"]);
+check("reopening a tab marks it used", tabs[0].used, 3);
+tabs = V.addTab(tabs, "/v/c.md", 4, 3);
+tabs = V.addTab(tabs, "/v/d.md", 5, 3);
+check("past the limit, the longest-unused tab closes", paths(tabs), ["/v/a.md", "/v/c.md", "/v/d.md"]);
+check("the tab being opened never closes itself",
+  paths(V.addTab([{ path: "/v/x.md", used: 9 }], "/v/y.md", 0, 1)), ["/v/y.md"]);
+check("addTab does not change its input", paths(V.addTab(tabs, "/v/e.md", 6, 9)).length - tabs.length, 1);
+check("removeTab drops one tab", paths(V.removeTab(tabs, "/v/c.md")), ["/v/a.md", "/v/d.md"]);
+check("pruneTabs keeps only notes still listed",
+  paths(V.pruneTabs(tabs, { "/v/a.md": true, "/v/d.md": true })), ["/v/a.md", "/v/d.md"]);
+check("next tab", V.neighborTab(tabs, "/v/a.md", 1), "/v/c.md");
+check("next tab wraps to the first", V.neighborTab(tabs, "/v/d.md", 1), "/v/a.md");
+check("previous tab wraps to the last", V.neighborTab(tabs, "/v/a.md", -1), "/v/d.md");
+check("neighborTab of no tabs is empty", V.neighborTab([], "/v/a.md", 1), "");
+check("closing a tab shows the one to its right", V.tabAfterClose(tabs, "/v/a.md"), "/v/c.md");
+check("closing the last tab shows the one to its left", V.tabAfterClose(tabs, "/v/d.md"), "/v/c.md");
+check("closing the only tab leaves nothing", V.tabAfterClose([{ path: "/v/a.md", used: 1 }], "/v/a.md"), "");
+check("lastUsedTab picks the most recent", V.lastUsedTab(tabs), "/v/d.md");
+check("lastUsedTab of no tabs is empty", V.lastUsedTab([]), "");
 
 if (failures > 0) {
   console.error(`\n${failures} failing`);

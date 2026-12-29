@@ -247,7 +247,10 @@ Item {
     || home + "/.local/state") + "/omarchy/harbefas.vault.json"
   property var savedState: ({})
 
-  onIndexChanged: rebuildTree()
+  onIndexChanged: {
+    rebuildTree()
+    pruneTabs()
+  }
   onExpandedChanged: rebuildTree()
   onResolvedVaultChanged: restoreExpanded()
 
@@ -262,14 +265,28 @@ Item {
     for (var i = 0; i < keys.length; i++)
       if (typeof keys[i] === "string" && keys[i] !== "") next[keys[i]] = true
     expanded = next
+    var saved = savedState && savedState.tabs ? savedState.tabs[resolvedVault] : null
+    var list = []
+    if (saved && saved.length) {
+      for (var j = 0; j < saved.length; j++) {
+        var t = saved[j]
+        if (t && typeof t.path === "string" && Vault.safeNotePath(t.path, resolvedVault))
+          list.push({ path: t.path, used: Number(t.used) || 0 })
+      }
+    }
+    tabs = list.slice(0, Vault.MAX_TABS)
   }
 
   function saveState() {
     if (!stateLoaded) return
     var state = savedState && typeof savedState === "object" ? savedState : {}
     var vaults = state.vaults && typeof state.vaults === "object" ? state.vaults : {}
-    if (resolvedVault !== "") vaults[resolvedVault] = Object.keys(expanded).sort()
-    state = { view: folderView ? "folders" : "recent", vaults: vaults }
+    var tabState = state.tabs && typeof state.tabs === "object" ? state.tabs : {}
+    if (resolvedVault !== "") {
+      vaults[resolvedVault] = Object.keys(expanded).sort()
+      tabState[resolvedVault] = tabs
+    }
+    state = { view: folderView ? "folders" : "recent", vaults: vaults, tabs: tabState }
     savedState = state
     stateFile.setText(JSON.stringify(state) + "\n")
   }
@@ -307,6 +324,34 @@ Item {
     }
     if (!changed) return
     expanded = next
+    saveState()
+  }
+
+  // ---------------------------------------------------------------- tabs
+
+  property var tabs: []
+
+  function openTab(path) {
+    if (!path || !Vault.safeNotePath(path, resolvedVault)) return
+    tabs = Vault.addTab(tabs, path, Date.now(), Vault.MAX_TABS)
+    saveState()
+  }
+
+  function closeTab(path) {
+    if (Vault.tabIndex(tabs, path) < 0) return
+    tabs = Vault.removeTab(tabs, path)
+    saveState()
+  }
+
+  // Only against a real listing: an empty index is a vault still loading or
+  // one that could not be read, and must not wipe every tab.
+  function pruneTabs() {
+    if (!index.length || !tabs.length) return
+    var paths = {}
+    for (var i = 0; i < index.length; i++) paths[index[i].path] = true
+    var kept = Vault.pruneTabs(tabs, paths)
+    if (kept.length === tabs.length) return
+    tabs = kept
     saveState()
   }
 

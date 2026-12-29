@@ -591,3 +591,75 @@ function ancestorFolders(folder) {
   }
   return keys
 }
+
+// ------------------------------------------------------------------- tabs
+
+// Notes opened in the panel stay as tabs above the reader. A tab is
+// { path, used }: `used` is when it was last shown, so that past `max` tabs
+// the one left unused longest closes first. New tabs go at the end.
+var MAX_TABS = 10
+
+function tabIndex(tabs, path) {
+  var list = tabs || []
+  for (var i = 0; i < list.length; i++)
+    if (list[i] && list[i].path === path) return i
+  return -1
+}
+
+function addTab(tabs, path, now, max) {
+  var list = (tabs || []).slice()
+  if (!path) return list
+  var limit = Number(max) > 0 ? Number(max) : MAX_TABS
+  var at = tabIndex(list, path)
+  if (at >= 0) list[at] = { path: path, used: now }
+  else list.push({ path: path, used: now })
+  while (list.length > limit) {
+    var oldest = -1
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].path === path) continue
+      if (oldest < 0 || list[i].used < list[oldest].used) oldest = i
+    }
+    if (oldest < 0) break
+    list.splice(oldest, 1)
+  }
+  return list
+}
+
+function removeTab(tabs, path) {
+  return (tabs || []).filter(function(t) { return t && t.path !== path })
+}
+
+// Drops tabs whose note is gone: deleted, renamed or moved outside Vault.
+// `paths` maps every listed note path to true.
+function pruneTabs(tabs, paths) {
+  return (tabs || []).filter(function(t) { return t && paths[t.path] === true })
+}
+
+// The tab `delta` steps from `path`, wrapping at the ends.
+function neighborTab(tabs, path, delta) {
+  var list = tabs || []
+  if (!list.length) return ""
+  var at = tabIndex(list, path)
+  if (at < 0) return list[0].path
+  var next = (at + (delta < 0 ? -1 : 1) + list.length) % list.length
+  return list[next].path
+}
+
+// What to show when the tab for `path` closes: the tab to its right, or the
+// one to its left when it was last. Empty when it was the only one.
+function tabAfterClose(tabs, path) {
+  var list = tabs || []
+  var at = tabIndex(list, path)
+  if (at < 0) return ""
+  var next = list[at + 1] || list[at - 1]
+  return next ? next.path : ""
+}
+
+// The tab shown most recently, for reopening the panel where it was left.
+function lastUsedTab(tabs) {
+  var list = tabs || []
+  var best = null
+  for (var i = 0; i < list.length; i++)
+    if (list[i] && (!best || list[i].used > best.used)) best = list[i]
+  return best ? best.path : ""
+}
