@@ -51,7 +51,15 @@ Item {
   readonly property int largeNoteThreshold: 200000
   readonly property bool largeNote: draft.length > largeNoteThreshold
 
-  readonly property var notes: service ? service.notes : []
+  readonly property var notes: (service ? service.notes : []) || []
+
+  // What the list shows. The folders view draws the vault as a tree while
+  // nothing is being searched; a search always lists matching notes flat,
+  // with their folder underneath, whichever view is on.
+  readonly property bool folderView: service ? service.folderView : false
+  readonly property bool showingTree: folderView && !!service
+    && String(service.query || "").trim() === ""
+  readonly property var rows: (showingTree ? service.treeRows : notes) || []
   readonly property bool vaultConfigured: service && service.vaultConfigured
 
   // Frontmatter is lifted out of the prose and drawn as a header; wikilinks
@@ -115,6 +123,7 @@ Item {
     ensureListSelection()
   }
   onCurrentPathChanged: ensureListSelection()
+  onRowsChanged: ensureListSelection()
 
   // The editor takes the draft on entry rather than binding to it: the binding
   // would be broken by the first keystroke anyway, since typing writes back
@@ -270,31 +279,32 @@ Item {
   }
 
   function noteIndex(path) {
-    for (var i = 0; i < notes.length; i++) {
-      if (notes[i].path === path) return i
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].kind !== "folder" && rows[i].path === path) return i
     }
     return -1
   }
 
   function ensureListSelection() {
-    if (!notes.length) {
+    // Runs from change handlers that can fire before `rows` is bound.
+    if (!rows || !rows.length) {
       listIndex = -1
       return
     }
-    if (listIndex >= 0 && listIndex < notes.length) return
+    if (listIndex >= 0 && listIndex < rows.length) return
     var current = noteIndex(currentPath)
     if (current >= 0) {
       listIndex = current
       return
     }
     if (listIndex < 0) listIndex = 0
-    if (listIndex >= notes.length) listIndex = notes.length - 1
+    if (listIndex >= rows.length) listIndex = rows.length - 1
   }
 
   function moveListSelection(delta) {
-    if (!notes.length) return
+    if (!rows.length) return
     ensureListSelection()
-    listIndex = (listIndex + (delta < 0 ? -1 : 1) + notes.length) % notes.length
+    listIndex = (listIndex + (delta < 0 ? -1 : 1) + rows.length) % rows.length
     noteList.currentIndex = listIndex
     noteList.positionViewAtIndex(listIndex, ListView.Contain)
     noteList.forceActiveFocus()
@@ -318,7 +328,7 @@ Item {
   }
 
   function focusFirstNote() {
-    if (!notes.length) {
+    if (!rows.length) {
       focusList()
       return
     }
@@ -401,9 +411,83 @@ Item {
 
   function selectListSelection() {
     ensureListSelection()
-    if (listIndex >= 0 && listIndex < notes.length)
-      selectPath(notes[listIndex].path)
+    var row = listIndex >= 0 && listIndex < rows.length ? rows[listIndex] : null
+    if (row && row.kind === "folder") {
+      toggleFolderAt(listIndex)
+      return
+    }
+    if (row) selectPath(row.path)
     focusReader()
+  }
+
+  // ---------------------------------------------------------------- folders
+
+  // Puts the highlight on row `i` once the list has taken a new model: a
+  // folder opening or closing rebuilds the rows, and the ListView would
+  // otherwise jump back to the top.
+  function setListIndex(i) {
+    listIndex = Math.max(-1, Math.min(i, rows.length - 1))
+    noteList.currentIndex = listIndex
+    if (listIndex >= 0) noteList.positionViewAtIndex(listIndex, ListView.Contain)
+  }
+
+  function keepListIndex(i) {
+    setListIndex(i)
+    Qt.callLater(function() { root.setListIndex(i) })
+  }
+
+  function toggleFolderAt(i) {
+    var row = rows[i]
+    if (!row || row.kind !== "folder" || !service) return
+    service.toggleFolder(row.key)
+    keepListIndex(i)
+  }
+
+  // → opens a closed folder, or steps into an open one.
+  function expandSelection() {
+    var row = rows[listIndex]
+    if (!row || row.kind !== "folder") return
+    if (!row.expanded) toggleFolderAt(listIndex)
+    else if (listIndex + 1 < rows.length) setListIndex(listIndex + 1)
+  }
+
+  // ← closes an open folder, otherwise moves up to the folder holding the
+  // highlighted row.
+  function collapseSelection() {
+    var row = rows[listIndex]
+    if (!row) return
+    if (row.kind === "folder" && row.expanded) {
+      toggleFolderAt(listIndex)
+      return
+    }
+    var parent = row.kind === "folder" ? Vault.parentFolder(row.key) : (row.folder || "")
+    if (parent === "") return
+    for (var i = listIndex - 1; i >= 0; i--) {
+      if (rows[i].kind === "folder" && rows[i].key === parent) {
+        setListIndex(i)
+        return
+      }
+    }
+  }
+
+  function toggleFolderView() {
+    if (!service) return
+    service.setFolderView(!service.folderView)
+    Qt.callLater(function() {
+      root.listIndex = -1
+      root.ensureListSelection()
+      root.setListIndex(root.listIndex)
+    })
+  }
+
+  // The folder a new note goes into: the highlighted folder, or the folder of
+  // the highlighted note, when the tree has the focus.
+  function createFolderPrefix() {
+    if (!showingTree || focusRegion !== "list") return ""
+    var row = rows[listIndex]
+    if (!row) return ""
+    var folder = row.kind === "folder" ? row.key : String(row.folder || "")
+    return folder !== "" ? folder + "/" : ""
   }
 
   function textInputFocused() {
@@ -467,8 +551,11 @@ Item {
   property bool creating: false
   property string pendingCreate: ""
 
+  property string createPrefix: ""
+
   function startCreate() {
     if (!vaultConfigured) return
+    createPrefix = createFolderPrefix()
     creating = true
   }
 
@@ -512,7 +599,10 @@ Item {
         statusTimer.restart()
         return
       }
-      if (root.service) root.service.refresh()
+      if (root.service) {
+        root.service.revealFolder(Vault.relativePath(path, root.service.resolvedVault))
+        root.service.refresh()
+      }
       root.selectPath(path)
       root.editing = true
       Qt.callLater(function() { editor.forceActiveFocus() })
@@ -590,6 +680,9 @@ Item {
           event.accepted = true
         } else if (plain && !root.textInputFocused() && text === "d") {
           root.openDaily()
+          event.accepted = true
+        } else if (plain && !root.textInputFocused() && text === "f") {
+          root.toggleFolderView()
           event.accepted = true
         } else if (event.key === Qt.Key_S && ctrl) {
           root.saveDraft()
@@ -721,12 +814,48 @@ Item {
             color: Style.normalFillFor(root.foreground, root.foreground)
             borderSpec: Border.controlSpec("normal", root.foreground, root.foreground)
 
+            // Recent list or folder tree; F switches from the keyboard.
+            Row {
+              id: viewSwitch
+              anchors.top: parent.top
+              anchors.left: parent.left
+              anchors.margins: Style.space(4)
+              spacing: Style.space(4)
+
+              Button {
+                text: "Recent"
+                foreground: root.foreground
+                selected: !root.folderView
+                tooltipText: "Recently changed notes · F switches"
+                onClicked: if (root.folderView) root.toggleFolderView()
+                KeyHint {
+                  sequences: ["F"]
+                  active: root.shortcutHintsActive && root.folderView
+                }
+              }
+
+              Button {
+                text: "Folders"
+                foreground: root.foreground
+                selected: root.folderView
+                tooltipText: "Browse the vault by folder · F switches"
+                onClicked: if (!root.folderView) root.toggleFolderView()
+                KeyHint {
+                  sequences: ["F"]
+                  active: root.shortcutHintsActive && !root.folderView
+                }
+              }
+            }
+
             ListView {
               id: noteList
-              anchors.fill: parent
+              anchors.top: viewSwitch.bottom
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.bottom: parent.bottom
               anchors.margins: Style.space(4)
               clip: true
-              model: root.notes
+              model: root.rows
               currentIndex: root.listIndex
               // Navigation is handled below so Qt cannot advance twice.
               keyNavigationEnabled: false
@@ -735,19 +864,30 @@ Item {
               delegate: NoteRow {
                 required property var modelData
                 required property int index
+                readonly property bool folderRow: modelData.kind === "folder"
                 width: noteList.width
                 foreground: root.foreground
-                title: modelData.title
-                folder: modelData.folder
-                age: Vault.relativeTime(modelData.mtime, Date.now() / 1000)
+                compact: root.showingTree
+                isFolder: folderRow
+                expanded: modelData.expanded === true
+                depth: root.showingTree ? (modelData.depth || 0) : 0
+                title: folderRow ? modelData.name : modelData.title
+                folder: root.showingTree ? "" : (modelData.folder || "")
+                age: folderRow ? String(modelData.count)
+                  : Vault.relativeTime(modelData.mtime, Date.now() / 1000)
                 selected: noteList.activeFocus
                   ? index === root.listIndex
-                  : modelData.path === root.currentPath
+                  : (!folderRow && modelData.path === root.currentPath)
                 onPressed: {
                   root.listIndex = index
                   noteList.forceActiveFocus()
                 }
                 onActivated: {
+                  if (folderRow) {
+                    root.focusRegion = "list"
+                    root.toggleFolderAt(index)
+                    return
+                  }
                   root.selectPath(modelData.path)
                   root.focusReader()
                 }
@@ -781,13 +921,17 @@ Item {
                   root.moveListSelection(1)
                 } else if (event.key === Qt.Key_Up || (plain && text === "k")) {
                   root.moveListSelection(-1)
+                } else if (event.key === Qt.Key_Right && root.showingTree) {
+                  root.expandSelection()
+                } else if (event.key === Qt.Key_Left && root.showingTree) {
+                  root.collapseSelection()
                 } else if (event.key === Qt.Key_Tab) {
                   root.focusReader()
                 } else if (event.key === Qt.Key_Home) {
                   root.listIndex = 0
                   noteList.positionViewAtIndex(0, ListView.Contain)
                 } else if (event.key === Qt.Key_End) {
-                  root.listIndex = Math.max(0, root.notes.length - 1)
+                  root.listIndex = Math.max(0, root.rows.length - 1)
                   noteList.positionViewAtIndex(root.listIndex, ListView.Contain)
                 } else if (event.key === Qt.Key_Escape) {
                   root.requestClose()
@@ -809,7 +953,7 @@ Item {
               width: parent.width - Style.space(24)
               horizontalAlignment: Text.AlignHCenter
               wrapMode: Text.WordWrap
-              visible: root.notes.length === 0
+              visible: root.rows.length === 0
               // An empty vault and a vault that could not be read looked
               // exactly alike before.
               text: readError !== "" ? "Could not read the vault.\n" + readError
@@ -936,8 +1080,13 @@ Item {
                 onAccepted: root.submitCreate(text)
                 onVisibleChanged: {
                   if (!visible) return
-                  text = ""
-                  Qt.callLater(function() { newNoteField.forceActiveFocus() })
+                  // In the folders view the name starts in the highlighted
+                  // folder; the prefix can be edited or cleared.
+                  text = root.createPrefix
+                  Qt.callLater(function() {
+                    newNoteField.forceActiveFocus()
+                    newNoteField.cursorPosition = newNoteField.text.length
+                  })
                 }
                 Keys.onEscapePressed: root.cancelCreate()
               }

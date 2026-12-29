@@ -160,7 +160,7 @@ Item {
     property string errorText: ""
 
     command: [root.pluginDir + "/bin/bounded-output", "find", root.resolvedVault,
-      "-type", "f", "-name", "*.md",
+      "-type", "f", "(", "-iname", "*.md", "-o", "-iname", "*.txt", ")",
       "-not", "-path", "*/.*", "-printf", "%T@\t%p\n"]
 
     stderr: StdioCollector {
@@ -203,7 +203,7 @@ Item {
 
     command: [root.pluginDir + "/bin/bounded-output", "rg", "--files-with-matches",
       "--smart-case", "--fixed-strings",
-      "--glob", "*.md", "--", root.searchTerm, root.resolvedVault]
+      "--iglob", "*.md", "--iglob", "*.txt", "--", root.searchTerm, root.resolvedVault]
 
     stdout: StdioCollector {
       waitForEnd: true
@@ -232,6 +232,99 @@ Item {
         root.searchDebounce.restart()
       }
     }
+  }
+
+  // --------------------------------------------------------------- folders
+
+  // The full panel can show the vault as a folder tree instead of the recent
+  // list. Which view is on, and which folders are open, survive a restart in
+  // a small state file; the open folders are kept per vault.
+  property bool folderView: false
+  property var expanded: ({})
+  property var treeRows: []
+  property bool stateLoaded: false
+  readonly property string statePath: (Quickshell.env("XDG_STATE_HOME")
+    || home + "/.local/state") + "/omarchy/harbefas.vault.json"
+  property var savedState: ({})
+
+  onIndexChanged: rebuildTree()
+  onExpandedChanged: rebuildTree()
+  onResolvedVaultChanged: restoreExpanded()
+
+  function rebuildTree() {
+    treeRows = Vault.treeRows(index, expanded)
+  }
+
+  function restoreExpanded() {
+    var vaults = savedState && savedState.vaults ? savedState.vaults : {}
+    var keys = vaults[resolvedVault] || []
+    var next = {}
+    for (var i = 0; i < keys.length; i++)
+      if (typeof keys[i] === "string" && keys[i] !== "") next[keys[i]] = true
+    expanded = next
+  }
+
+  function saveState() {
+    if (!stateLoaded) return
+    var state = savedState && typeof savedState === "object" ? savedState : {}
+    var vaults = state.vaults && typeof state.vaults === "object" ? state.vaults : {}
+    if (resolvedVault !== "") vaults[resolvedVault] = Object.keys(expanded).sort()
+    state = { view: folderView ? "folders" : "recent", vaults: vaults }
+    savedState = state
+    stateFile.setText(JSON.stringify(state) + "\n")
+  }
+
+  function setFolderView(on) {
+    if (folderView === (on === true)) return
+    folderView = on === true
+    saveState()
+  }
+
+  function setExpanded(key, open) {
+    if (!key) return
+    var isOpen = expanded[key] === true
+    if (isOpen === (open === true)) return
+    var next = {}
+    for (var k in expanded) if (k !== key) next[k] = true
+    if (open === true) next[key] = true
+    expanded = next
+    saveState()
+  }
+
+  function toggleFolder(key) {
+    setExpanded(key, expanded[key] !== true)
+  }
+
+  // Opens every folder above a note, so a note just created or opened from
+  // search is visible in the tree.
+  function revealFolder(folder) {
+    var keys = Vault.ancestorFolders(folder)
+    var changed = false
+    var next = {}
+    for (var k in expanded) next[k] = true
+    for (var i = 0; i < keys.length; i++) {
+      if (next[keys[i]] !== true) { next[keys[i]] = true; changed = true }
+    }
+    if (!changed) return
+    expanded = next
+    saveState()
+  }
+
+  FileView {
+    id: stateFile
+    path: root.statePath
+    atomicWrites: true
+    printErrors: false
+    onLoaded: {
+      var state = ({})
+      try { state = JSON.parse(text()) || ({}) } catch (e) { state = ({}) }
+      root.savedState = state
+      root.folderView = state.view === "folders"
+      root.stateLoaded = true
+      root.restoreExpanded()
+    }
+    // No state file yet is the first run, not a fault.
+    onLoadFailed: root.stateLoaded = true
   }
 
   // --------------------------------------------------------------- daily

@@ -54,10 +54,20 @@ omarchy restart shell
   vault's section template when it does not exist yet.
 - While editing, `Ctrl+B`, `Ctrl+I`, `Ctrl+K`, and `Ctrl+L` insert bold,
   italic, a Markdown link, and a `[[wikilink]]`.
+- Press `f` (or use the **Recent** / **Folders** switch above the list) to
+  browse the vault as a folder tree instead of the recent list. `j`/`k` move,
+  `Enter` or `→` opens a folder, `←` closes it or jumps to its parent, and
+  each folder shows how many notes it holds. `n` on a folder (or on a note
+  inside one) starts the new note's name in that folder. Searching lists
+  matching notes flat, as in the recent view. The view and the open folders
+  are remembered in `~/.local/state/omarchy/harbefas.vault.json`.
 - Press `q` or `Esc` to leave the current surface.
 
 If the open note changes on disk while an edit is unsaved, autosave stops and
 the panel offers `Reload` or `Keep mine` instead of picking a side.
+
+Notes can be `.md` or `.txt` files (Nextcloud Notes keeps both); both are
+rendered as Markdown. A new note is `.md` unless its name ends in `.txt`.
 
 Markdown content is rendered in the reader. Edits are written directly to the
 selected file only after the explicit save action.
